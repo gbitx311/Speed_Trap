@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Speed Trap">
+<meta name="theme-color" content="#121316">
+<title>Speed Trap</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday toy-workshop tool
+   IDEA a trackside radar-gun readout bolted beside a live camera view
+   PICTURE the live camera with draggable timing gates, plus a big LCD-style speed number
+   COLOUR graphite ground, warm white ink, race orange for action, cyan for gates, red for triggered
+   TYPE Chakra Petch for numbers and headings + Inter for text
+   LAYOUT phone landscape: camera left, panel right; portrait: camera on top, panel below */
+:root{color-scheme:dark;--bg:#121316;--panel:#1b1d22;--edge:#2c2f36;--ink:#f3efe7;--mute:#9a9ca3;--orange:#ff6b1a;--cyan:#38d6e8;--red:#ff3b3b;--green:#38d97a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+.app{display:grid;height:100dvh;grid-template-rows:minmax(0,48dvh) minmax(0,1fr)}
+@media (orientation:landscape){.app{grid-template-rows:none;grid-template-columns:minmax(0,1fr) min(320px,42vw)}}
+.stage{position:relative;background:#000;overflow:hidden;touch-action:none;padding-left:env(safe-area-inset-left,0px)}
+.stage video,.stage canvas.demo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.stage svg{position:absolute;inset:0;width:100%;height:100%}
+.msg{position:absolute;left:16px;right:16px;top:50%;transform:translateY(-50%);text-align:center;color:var(--ink);font-size:15px}
+.msg b{display:block;font:700 22px "Chakra Petch",sans-serif;margin-bottom:6px}
+.panel{background:var(--panel);border-left:1px solid var(--edge);overflow-y:auto;padding:14px max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) 16px;display:flex;flex-direction:column;gap:12px}
+.readout{background:#0b0c0e;border:1px solid var(--edge);border-radius:10px;padding:10px 14px}
+.speed{font:700 clamp(48px,14vw,72px)/1 "Chakra Petch",sans-serif;font-variant-numeric:tabular-nums;color:var(--orange);letter-spacing:-.02em}
+.speed.empty{color:#3a3c42}
+.sub{color:var(--mute);font-size:13px;margin-top:4px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:600 15px Inter,sans-serif;color:var(--ink);background:#2a2d34;border:1px solid #3a3d45;border-radius:9px;padding:10px 12px;min-height:44px;cursor:pointer}
+button:active{transform:translateY(1px)}
+button.go{flex:1;background:var(--green);color:#08140c;border:0;font:700 20px "Chakra Petch",sans-serif}
+button.stop{background:var(--red);color:#fff}
+.seg{display:flex;border:1px solid #3a3d45;border-radius:9px;overflow:hidden;flex:1}
+.seg button{flex:1;border:0;border-radius:0;background:transparent;padding:8px 4px;font-size:13px;min-height:38px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#111}
+label.cap{display:block;color:var(--mute);font-size:13px;margin-bottom:5px}
+input[type=number]{font:16px Inter,sans-serif;width:96px;padding:8px 10px;border-radius:9px;border:1px solid #3a3d45;background:#0b0c0e;color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--orange);height:32px}
+.status{font-size:14px;color:var(--ink);min-height:20px}
+.meter{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;align-items:center;font:700 13px "Chakra Petch",sans-serif}
+.bar{position:relative;height:8px;border-radius:4px;background:#2a2d34;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--green);border-radius:4px}
+.bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--ink)}
+.small{font-size:12.5px;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+td{padding:5px 2px;border-top:1px solid var(--edge);white-space:nowrap}
+td.n{color:var(--mute);width:2.5em}td.r{text-align:right;color:var(--mute)}
+tr.best td{color:var(--orange)}
+.hint{font-size:13px;color:var(--mute);border-top:1px solid var(--edge);padding-top:10px}
+.hint b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas class="demo" id="demoCanvas" width="640" height="360" hidden></canvas>
+    <svg id="overlay"></svg>
+    <div class="msg" id="msg"><b>Speed Trap</b>Tap <b style="display:inline;font-size:inherit;color:var(--orange)">Start camera</b> and point the back camera down at the track.</div>
+  </div>
+  <div class="panel">
+    <div class="readout">
+      <div class="speed empty" id="speed">--.-</div>
+      <div class="sub" id="speedSub">km/h</div>
+    </div>
+    <div class="row">
+      <button class="go" id="armBtn">Start camera</button>
+      <button id="demoBtn">Demo</button>
+    </div>
+    <div class="status" id="status">Line up gates A and B with two tape marks on the track.</div>
+    <div class="row seg" id="unitSeg" role="group" aria-label="Speed unit"></div>
+    <div>
+      <label class="cap" for="dist">Distance between tape marks (A to B)</label>
+      <div class="row">
+        <input type="number" id="dist" inputmode="decimal" min="1" step="any">
+        <div class="seg" id="distSeg" style="flex:0 0 96px"></div>
+      </div>
+      <div class="small" style="margin-top:5px">Longer is more accurate. 60 cm (24 in) or more is best.</div>
+    </div>
+    <div>
+      <label class="cap" for="thr">Trigger level <span id="thrVal"></span> (lower = more sensitive)</label>
+      <input type="range" id="thr" min="3" max="40" step="1">
+      <div class="meter"><span>A</span><div class="bar"><i id="barA"></i></div></div>
+      <div class="meter" style="margin-top:6px"><span>B</span><div class="bar"><i id="barB"></i></div></div>
+    </div>
+    <div class="row">
+      <span class="small" style="flex:1">Track runs</span>
+      <div class="seg" id="axisSeg" style="flex:0 0 170px"></div>
+    </div>
+    <div class="row"><span class="small" id="fps" style="flex:1">Camera off</span><button id="torchBtn" hidden>Light</button></div>
+    <div id="history"></div>
+    <div class="hint"><b>How to use:</b> stick two pieces of tape across the track, measure the gap, and enter it above. Hold the phone steady above the track (a stand or a stack of books helps). Drag the <b>A</b> and <b>B</b> circles onto the tape, drag the blue handles so the band covers the track, then tap <b>Arm</b> and send a car. Bright light helps a lot.</div>
+  </div>
+</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('st.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('st.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const UNITS = [
+  { id: 'kmh', label: 'km/h', f: v => v * 3.6 },
+  { id: 'mph', label: 'mph', f: v => v * 2.236936 },
+  { id: 'mps', label: 'm/s', f: v => v },
+  { id: 'scale', label: 'Scale', sub: 'scale mph (1:64)', f: v => v * 2.236936 * 64 }
+];
+const cfg = {
+  a: store.get('a', 0.3), b: store.get('b', 0.7), b0: store.get('b0', 0.4), b1: store.get('b1', 0.6),
+  axis: store.get('axis', 'x'), thr: store.get('thr', 12),
+  dist: store.get('dist', 60), dunit: store.get('dunit', 'cm'), unit: store.get('unit', 'kmh')
+};
+let runs = store.get('runs', []);
+const save = () => { for (const k in cfg) store.set(k, cfg[k]); store.set('runs', runs.slice(0, 50)); };
+
+// ---------- Detector ----------
+const SEG = 32, LEARN = 12, TIMEOUT = 5, COOL = 0.8, STUCK = 1.5;
+const det = { mode: 'idle', bg: null, sum: null, n: 0, prev: [0, 0], above: [null, null], first: 0, firstT: 0, firstO: 0, coolUntil: 0, levels: [0, 0] };
+function setMode(m) { det.mode = m; renderStatus(); }
+function startLearning() { det.sum = null; det.n = 0; setMode('learning'); }
+function resetBg() { det.bg = null; if (det.mode !== 'idle') startLearning(); }
+
+// The band is read as a grid: SEG cells along the gate direction x N columns across it.
+function bandMatrix(data, w, h) {
+  let tot = 0, cnt = 0;
+  const sx = Math.max(1, w / 24 | 0), sy = Math.max(1, h / 14 | 0);
+  for (let y = sy >> 1; y < h; y += sy) for (let x = sx >> 1; x < w; x += sx) { const i = (y * w + x) * 4; tot += (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8; cnt++; }
+  const norm = 128 / Math.max(tot / cnt, 4);   // cancels LED flicker and exposure drift
+  const X = cfg.axis === 'x', along = X ? h : w, N = X ? w : h;
+  const lo = Math.min(cfg.b0, cfg.b1), hi = Math.max(cfg.b0, cfg.b1);
+  const p0 = Math.min(Math.max(lo * along | 0, 0), along - 2), p1 = Math.min(Math.max(hi * along | 0, p0 + 2), along), span = p1 - p0;
+  const M = new Float32Array(SEG * N);
+  for (let s = 0; s < SEG; s++) {
+    const rs = p0 + (s * span / SEG | 0), re = Math.max(rs + 1, p0 + ((s + 1) * span / SEG | 0)), n = re - rs;
+    for (let k = 0; k < N; k++) {
+      let sum = 0;
+      for (let q = rs; q < re; q++) { const i = X ? (q * w + k) * 4 : (k * w + q) * 4; sum += (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8; }
+      M[s * N + k] = sum / n * norm;
+    }
+  }
+  return { M, N };
+}
+// How far (in pixels) the car's changed region reaches past column c in direction dir.
+function overshoot(D, c, dir, lim) {
+  let last = c, miss = 0;
+  for (let k = c + dir; k >= 0 && k < D.length && Math.abs(k - c) <= 90; k += dir) {
+    if (D[k] >= lim) { last = k; miss = 0; } else if (++miss > 3) break;
+  }
+  return Math.abs(last - c);
+}
+
+function processFrame(data, w, h, t) {
+  const { M, N } = bandMatrix(data, w, h);
+  if (det.mode === 'learning') {
+    if (!det.sum || det.sum.length !== M.length) det.sum = new Float32Array(M.length);
+    for (let i = 0; i < M.length; i++) det.sum[i] += M[i];
+    if (++det.n >= LEARN) { det.bg = det.sum.map(v => v / det.n); det.prev = [0, 0]; det.above = [null, null]; setMode('armed'); }
+    det.levels = [0, 0]; return;
+  }
+  if (!det.bg || det.bg.length !== M.length) det.bg = Float32Array.from(M);
+  const BG = det.bg, D = new Float32Array(N);
+  for (let k = 0; k < N; k++) { let s = 0; for (let j = 0; j < SEG; j++) s += Math.abs(M[j * N + k] - BG[j * N + k]); D[k] = s / SEG; }
+  const gc = [cfg.a, cfg.b].map(g => Math.min(Math.max(Math.round(g * N), 1), N - 2));
+  const S = gc.map(c => (D[c - 1] + D[c] + D[c + 1]) / 3), thr = cfg.thr;
+  const rate = det.mode === 'idle' ? 0.15 : 0.03, calm = det.mode === 'idle' ? Infinity : thr * 0.5;
+  for (let k = 0; k < N; k++) if (D[k] < calm) for (let j = 0; j < SEG; j++) BG[j * N + k] += (M[j * N + k] - BG[j * N + k]) * rate;
+  if (det.mode !== 'idle') {
+    for (let g = 0; g < 2; g++) {
+      if (S[g] >= thr) {
+        if (det.above[g] === null) det.above[g] = t;
+        else if (t - det.above[g] > STUCK) { det.bg = Float32Array.from(M); det.above = [null, null]; }   // something parked: accept it
+      } else det.above[g] = null;
+    }
+    const gapPx = Math.abs(gc[1] - gc[0]);
+    for (let g = 0; g < 2; g++) if (S[g] >= thr && det.prev[g] < thr) {
+      if (det.mode === 'armed') {
+        const dir = Math.sign(gc[1 - g] - gc[g]) || 1;
+        det.first = g; det.firstT = t; det.firstO = overshoot(D, gc[g], dir, thr * 0.5); setMode('timing');
+      } else if (det.mode === 'timing' && g !== det.first) {
+        const dir = Math.sign(gc[g] - gc[det.first]) || 1, o2 = overshoot(D, gc[g], dir, thr * 0.5);
+        // The car's front was o px past each gate when seen, so it really covered gap + o2 - o1 px in this time.
+        const dt = (t - det.firstT) * gapPx / Math.max(gapPx + o2 - det.firstO, 1);
+        if (dt > 0.001 && t > det.firstT) addRun(dt, (det.first === 0) === (cfg.a <= cfg.b));
+        det.coolUntil = t + COOL; setMode('cooldown');
+      }
+    }
+    if (det.mode === 'timing' && t - det.firstT > TIMEOUT) setMode('armed');
+    if (det.mode === 'cooldown' && t >= det.coolUntil) setMode('armed');
+  }
+  det.prev = S; det.levels = S;
+}
+
+// ---------- Frame sources ----------
+const video = $('video'), demoCanvas = $('demoCanvas');
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: true });
+let source = null, stream = null, loopId = 0, frameTimes = [], clock = null;
+
+function sizeWork(sw, sh) { const W = 320, H = Math.max(2, Math.round(W * sh / sw)); if (work.width !== W || work.height !== H) { work.width = W; work.height = H; } }
+function handleFrame(el, sw, sh, t) {
+  if (!sw || !sh) return;
+  sizeWork(sw, sh);
+  wctx.drawImage(el, 0, 0, work.width, work.height);
+  const img = wctx.getImageData(0, 0, work.width, work.height);
+  processFrame(img.data, work.width, work.height, t);
+  frameTimes.push(t); if (frameTimes.length > 60) frameTimes.shift();
+  renderLive();
+}
+function videoTime(now, meta) {
+  if (!clock) clock = meta && meta.captureTime ? 'capture' : meta && meta.mediaTime > 0 ? 'media' : 'now';
+  if (clock === 'capture' && meta.captureTime) return meta.captureTime / 1000;
+  if (clock === 'media' && meta.mediaTime > 0) return meta.mediaTime;
+  return now / 1000;
+}
+function startVideoLoop() {
+  const id = ++loopId;
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const cb = (now, meta) => { if (id !== loopId) return; handleFrame(video, video.videoWidth, video.videoHeight, videoTime(now, meta)); video.requestVideoFrameCallback(cb); };
+    video.requestVideoFrameCallback(cb);
+  } else {
+    let last = -1;
+    const tick = now => { if (id !== loopId) return; if (video.currentTime !== last) { last = video.currentTime; handleFrame(video, video.videoWidth, video.videoHeight, now / 1000); } requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+}
+async function startCamera() {
+  stopDemo();
+  $('msg').hidden = false; $('msg').innerHTML = '<b>Starting camera…</b>Allow camera access when Safari asks.';
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('insecure');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, frameRate: { ideal: 120 }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    video.srcObject = stream; video.hidden = false;
+    await video.play();
+    source = 'camera'; clock = null; frameTimes = [];
+    $('msg').hidden = true;
+    const track = stream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    $('torchBtn').hidden = !caps.torch;
+    startVideoLoop(); layout(); renderButtons();
+  } catch (e) {
+    $('msg').hidden = false;
+    $('msg').innerHTML = e.message === 'insecure'
+      ? '<b>Camera unavailable</b>This page must be opened from an https:// address in Safari.'
+      : '<b>No camera access</b>Allow the camera in Settings › Safari › Camera, then reload. You can still try the Demo.';
+  }
+}
+let torch = false;
+$('torchBtn').onclick = async () => {
+  try { torch = !torch; await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch }] }); $('torchBtn').textContent = torch ? 'Light on' : 'Light'; } catch (e) { torch = false; }
+};
+
+// Demo: a simulated car runs across a drawn track so you can see the timing work.
+const demo = { on: false, carStart: 0, v: 3, truth: [] };
+const dctx = demoCanvas.getContext('2d');
+function stopDemo() { demo.on = false; demoCanvas.hidden = true; }
+function startDemo() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.hidden = true; }
+  Object.assign(cfg, { a: 0.25, b: 0.75, b0: 0.36, b1: 0.64, axis: 'x' }); save(); resetBg();
+  demo.on = true; demoCanvas.hidden = false; $('msg').hidden = true; $('torchBtn').hidden = true;
+  source = 'demo'; frameTimes = []; demo.carStart = performance.now() / 1000 + 1.2; demo.v = 2 + Math.random() * 3;
+  const id = ++loopId;
+  const tick = now => { if (id !== loopId || !demo.on) return; const t = now / 1000; drawDemo(t); handleFrame(demoCanvas, 640, 360, t); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick); layout(); renderButtons();
+}
+function drawDemo(t) {
+  const W = 640, H = 360, c = dctx;
+  c.fillStyle = '#d9d4c7'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#ff7a1f'; c.fillRect(0, H * 0.4, W, H * 0.2);
+  c.fillStyle = '#e2601a'; c.fillRect(0, H * 0.4, W, 6); c.fillRect(0, H * 0.6 - 6, W, 6);
+  c.fillStyle = '#fff'; c.fillRect(W * 0.25 - 4, H * 0.36, 8, H * 0.28); c.fillRect(W * 0.75 - 4, H * 0.36, 8, H * 0.28);
+  // world scale: tape marks are cfg.dist apart and 0.5*W pixels apart
+  const pxPerM = (0.5 * W) / distMeters();
+  let x = (t - demo.carStart) * demo.v * pxPerM - 90;
+  if (x > W + 40) { demo.truth.unshift(demo.v); demo.carStart = t + 1.2; demo.v = 2 + Math.random() * 3; x = -200; }
+  if (x > -100) {
+    const y = H * 0.5;
+    c.fillStyle = '#1846c9'; c.beginPath(); c.roundRect(x, y - 22, 90, 44, 12); c.fill();
+    c.fillStyle = '#9fd3ff'; c.fillRect(x + 40, y - 16, 22, 32);
+    c.fillStyle = '#111'; [[x + 14, y - 26], [x + 62, y - 26], [x + 14, y + 20], [x + 62, y + 20]].forEach(([a, b]) => c.fillRect(a, b, 16, 6));
+  }
+  c.fillStyle = 'rgba(0,0,0,' + (0.02 * Math.sin(t * 50)) + ')'; c.fillRect(0, 0, W, H);
+}
+
+// ---------- Overlay (gates and band) ----------
+const svg = $('overlay'), stage = $('stage');
+let rect = { x: 0, y: 0, w: 1, h: 1 };
+function layout() {
+  const sw = source === 'demo' ? 640 : video.videoWidth || 16, sh = source === 'demo' ? 360 : video.videoHeight || 9;
+  const W = stage.clientWidth, H = stage.clientHeight, s = Math.min(W / sw, H / sh);
+  rect = { x: (W - sw * s) / 2, y: (H - sh * s) / 2, w: sw * s, h: sh * s };
+  drawOverlay();
+}
+new ResizeObserver(layout).observe(stage);
+video.addEventListener('loadedmetadata', layout);
+video.addEventListener('resize', layout);
+
+function gateColor(l) { return l >= cfg.thr ? 'var(--red)' : l >= cfg.thr * 0.5 ? '#ffd23f' : '#fff'; }
+function drawOverlay() {
+  const X = cfg.axis === 'x';
+  const px = v => rect.x + v * rect.w, py = v => rect.y + v * rect.h;
+  const lo = Math.min(cfg.b0, cfg.b1), hi = Math.max(cfg.b0, cfg.b1);
+  let h = '';
+  if (X) h += `<rect x="${rect.x}" y="${py(lo)}" width="${rect.w}" height="${py(hi) - py(lo)}" fill="rgba(56,214,232,.08)" stroke="var(--cyan)" stroke-dasharray="6 4"/>`;
+  else h += `<rect x="${px(lo)}" y="${rect.y}" width="${px(hi) - px(lo)}" height="${rect.h}" fill="rgba(56,214,232,.08)" stroke="var(--cyan)" stroke-dasharray="6 4"/>`;
+  [['b0', cfg.b0], ['b1', cfg.b1]].forEach(([k, v]) => {
+    const cx = X ? rect.x + 28 : px(v), cy = X ? py(v) : rect.y + 28;
+    h += `<rect data-k="${k}" x="${cx - 22}" y="${cy - 9}" width="44" height="18" rx="9" fill="var(--cyan)" style="cursor:grab"/>`;
+    h += `<rect data-k="${k}" x="${cx - 26}" y="${cy - 22}" width="52" height="44" fill="transparent"/>`;
+  });
+  [['a', 'A', 0], ['b', 'B', 1]].forEach(([k, L, i]) => {
+    const col = gateColor(det.levels[i] || 0), v = cfg[k];
+    if (X) {
+      const x = px(v), y0 = py(lo) - 12, y1 = py(hi) + 12, cy = Math.max(py(lo) - 34, rect.y + 20);
+      h += `<line x1="${x}" x2="${x}" y1="${y0}" y2="${y1}" stroke="${col}" stroke-width="3"/>`;
+      h += `<circle data-k="${k}" cx="${x}" cy="${cy}" r="18" fill="${col}"/><text x="${x}" y="${cy + 6}" text-anchor="middle" font-family="Chakra Petch" font-weight="700" font-size="17" fill="#111" pointer-events="none">${L}</text>`;
+    } else {
+      const y = py(v), x0 = px(lo) - 12, x1 = px(hi) + 12, cx = Math.min(px(hi) + 34, rect.x + rect.w - 20);
+      h += `<line y1="${y}" y2="${y}" x1="${x0}" x2="${x1}" stroke="${col}" stroke-width="3"/>`;
+      h += `<circle data-k="${k}" cx="${cx}" cy="${y}" r="18" fill="${col}"/><text x="${cx}" y="${y + 6}" text-anchor="middle" font-family="Chakra Petch" font-weight="700" font-size="17" fill="#111" pointer-events="none">${L}</text>`;
+    }
+  });
+  svg.innerHTML = h;
+}
+let drag = null;
+svg.addEventListener('pointerdown', e => { const k = e.target.dataset && e.target.dataset.k; if (!k) return; drag = k; svg.setPointerCapture(e.pointerId); e.preventDefault(); });
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const r = svg.getBoundingClientRect(), x = (e.clientX - r.left - rect.x) / rect.w, y = (e.clientY - r.top - rect.y) / rect.h;
+  const gate = drag === 'a' || drag === 'b', X = cfg.axis === 'x';
+  const v = gate ? (X ? x : y) : (X ? y : x);
+  cfg[drag] = Math.min(Math.max(v, gate ? 0.02 : 0.01), gate ? 0.98 : 0.99);
+  drawOverlay();
+});
+const endDrag = () => { if (drag) { drag = null; save(); resetBg(); } };
+svg.addEventListener('pointerup', endDrag); svg.addEventListener('pointercancel', endDrag);
+
+// ---------- UI ----------
+function distMeters() { const d = +cfg.dist || 0; return cfg.dunit === 'cm' ? d / 100 : d * 0.0254; }
+function unit() { return UNITS.find(u => u.id === cfg.unit) || UNITS[0]; }
+function addRun(dt, ltr) {
+  const m = distMeters(); if (!(m > 0)) return;
+  runs.unshift({ v: m / dt, dt, ltr, truth: source === 'demo' ? demo.v : null });
+  runs = runs.slice(0, 50); save(); renderRuns();
+}
+function currentFps() { const n = frameTimes.length; return n > 5 ? (n - 1) / (frameTimes[n - 1] - frameTimes[0]) : 0; }
+function seg(el, items, cur, onPick) {
+  el.innerHTML = '';
+  items.forEach(([id, label]) => { const b = document.createElement('button'); b.textContent = label; b.setAttribute('aria-pressed', id === cur); b.onclick = () => onPick(id); el.appendChild(b); });
+}
+function renderControls() {
+  seg($('unitSeg'), UNITS.map(u => [u.id, u.label]), cfg.unit, id => { cfg.unit = id; save(); renderControls(); renderRuns(); });
+  seg($('distSeg'), [['cm', 'cm'], ['in', 'in']], cfg.dunit, id => { cfg.dunit = id; save(); renderControls(); });
+  seg($('axisSeg'), [['x', '↔ Across'], ['y', '↕ Up/down']], cfg.axis, id => { cfg.axis = id; save(); resetBg(); renderControls(); drawOverlay(); });
+  $('dist').value = cfg.dist; $('thr').value = cfg.thr; $('thrVal').textContent = cfg.thr;
+}
+$('dist').addEventListener('input', e => { cfg.dist = parseFloat(e.target.value) || 0; save(); });
+$('thr').addEventListener('input', e => { cfg.thr = +e.target.value; $('thrVal').textContent = cfg.thr; save(); });
+function fmt(v) { return unit().f(v).toFixed(1); }
+function renderRuns() {
+  const u = unit(), r = runs[0];
+  $('speed').textContent = r ? fmt(r.v) : '--.-'; $('speed').classList.toggle('empty', !r);
+  $('speedSub').textContent = (u.sub || u.label) + (r ? ` · ${(r.dt * 1000).toFixed(0)} ms ${r.ltr ? '→' : '←'}` + (r.truth ? ` · demo car was ${fmt(r.truth)}` : '') : '');
+  if (!runs.length) { $('history').innerHTML = ''; return; }
+  const best = runs.reduce((a, b) => b.v > a.v ? b : a);
+  $('history').innerHTML = `<div class="row" style="margin-bottom:4px"><b style="flex:1;font-family:'Chakra Petch'">Runs</b><span class="small">Best ${fmt(best.v)} ${u.label}</span><button id="clr" style="min-height:32px;padding:4px 10px;font-size:13px">Clear</button></div>
+  <table>${runs.map((r, i) => `<tr class="${r === best ? 'best' : ''}"><td class="n">#${runs.length - i}</td><td>${fmt(r.v)} ${u.label}</td><td class="r">${(r.dt * 1000).toFixed(0)} ms</td></tr>`).join('')}</table>`;
+  $('clr').onclick = () => { runs = []; save(); renderRuns(); };
+}
+function renderStatus() {
+  const t = { idle: source ? 'Line up A and B with your tape marks, then tap Arm.' : 'Line up gates A and B with two tape marks on the track.', learning: 'Learning the empty track. Keep it clear…', armed: 'Armed. Send a car!', timing: 'Car passed the first gate…', cooldown: 'Got it!' }[det.mode];
+  $('status').textContent = t; renderButtons();
+}
+function renderButtons() {
+  const b = $('armBtn');
+  if (!source) { b.textContent = 'Start camera'; b.className = 'go'; return; }
+  const running = det.mode !== 'idle';
+  b.textContent = running ? 'Stop' : 'Arm'; b.className = 'go' + (running ? ' stop' : '');
+  $('demoBtn').textContent = source === 'demo' ? 'Camera' : 'Demo';
+}
+let lastLive = 0;
+function renderLive() {
+  const now = performance.now(); if (now - lastLive < 60) return; lastLive = now;
+  const s = Math.max(cfg.thr * 2, 1);
+  $('barA').style.width = Math.min(det.levels[0] / s, 1) * 100 + '%'; $('barA').style.background = det.levels[0] >= cfg.thr ? 'var(--red)' : 'var(--green)';
+  $('barB').style.width = Math.min(det.levels[1] / s, 1) * 100 + '%'; $('barB').style.background = det.levels[1] >= cfg.thr ? 'var(--red)' : 'var(--green)';
+  const f = currentFps();
+  $('fps').textContent = (source === 'demo' ? 'Demo · ' : 'Camera · ') + Math.round(f) + ' fps' + (source === 'camera' && f && f < 50 ? ' (more light helps)' : '');
+  if (!drag) drawOverlay();
+}
+$('armBtn').onclick = () => {
+  if (!source) { startCamera(); return; }
+  if (det.mode === 'idle') startLearning(); else setMode('idle');
+};
+$('demoBtn').onclick = () => { setMode('idle'); if (source === 'demo') { stopDemo(); startCamera(); } else startDemo(); };
+renderControls(); renderRuns(); renderStatus(); layout();
+}
+</script>
+</body>
+</html>
